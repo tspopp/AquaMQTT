@@ -33,6 +33,8 @@ private:
 
     void updateMainStatus(bool triggerFullUpdate, message::ProtocolVersion& version);
 
+    void updateMainTemperatures(const std::unique_ptr<message::IMainMessage>& message, bool triggerFullUpdate);
+
     void updateHMIStatus(bool triggerFullUpdate, message::ProtocolVersion& version);
 
     void updateEnergyStats(bool triggerFullUpdate, message::ProtocolVersion& version);
@@ -49,6 +51,7 @@ private:
     uint8_t       mPayloadBuffer[config::MQTT_MAX_PAYLOAD_SIZE];
     unsigned long mLastStatsUpdate;
     unsigned long mLastFullUpdate;
+    unsigned long mLastFilterUpdate;
     WiFiClient    mWiFiClient;
     MQTTClient    mMQTTClient;
     TaskHandle_t  mTaskHandle;

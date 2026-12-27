@@ -5,6 +5,8 @@
 #include <esp_task_wdt.h>
 #include <message/Factory.h>
 
+#include <cmath>
+
 #include "FastCRC.h"
 #include "config/Configuration.h"
 #include "message/IEnergyMessage.h"
@@ -27,6 +29,7 @@ MQTTTask::MQTTTask()
     , mPayloadBuffer{}
     , mLastStatsUpdate(0)
     , mLastFullUpdate(0)
+    , mLastFilterUpdate(0)
     , mMQTTClient(256)
     , mTaskHandle(nullptr)
     , mPublishedDiscovery(false)
@@ -35,19 +38,19 @@ MQTTTask::MQTTTask()
     , mLastProcessedMainMessage(nullptr)
     , mLastProcessedExtraMessage(nullptr)
     , mEvaporatorLowerAirTempFilter(config::KALMAN_MEA_E, config::KALMAN_EST_E, config::KALMAN_Q)
-    , mEvaporatorLowerAirTempFiltered(0.0)
+    , mEvaporatorLowerAirTempFiltered(NAN)
     , mEvaporatorUpperAirTempFilter(config::KALMAN_MEA_E, config::KALMAN_EST_E, config::KALMAN_Q)
-    , mEvaporatorUpperAirTempFiltered(0.0)
+    , mEvaporatorUpperAirTempFiltered(NAN)
     , mAirTempFilter(config::KALMAN_MEA_E, config::KALMAN_EST_E, config::KALMAN_Q)
-    , mAirTempFiltered(0.0)
+    , mAirTempFiltered(NAN)
     , mHotWaterTempFilter(config::KALMAN_MEA_E, config::KALMAN_EST_E, config::KALMAN_Q)
-    , mHotWaterTempFiltered(0.0)
+    , mHotWaterTempFiltered(NAN)
     , mCompressorTempFilter(config::KALMAN_MEA_E, config::KALMAN_EST_E, config::KALMAN_Q)
-    , mCompressorTempFiltered(0.0)
+    , mCompressorTempFiltered(NAN)
     , mHotWaterTempUpperFilter(config::KALMAN_MEA_E, config::KALMAN_EST_E, config::KALMAN_Q)
-    , mHotWaterTempUpperFiltered(0.0)
+    , mHotWaterTempUpperFiltered(NAN)
     , mHotWaterTempLowerFilter(config::KALMAN_MEA_E, config::KALMAN_EST_E, config::KALMAN_Q)
-    , mHotWaterTempLowerFiltered(0.0)
+    , mHotWaterTempLowerFiltered(NAN)
 {
 }
 
@@ -362,6 +365,9 @@ void MQTTTask::loop()
 
     const bool statsUpdate = (millis() - mLastStatsUpdate) >= config::MQTT_STATS_UPDATE_MS;
 
+    const bool filterUpdate = config::MQTT_FILTER_TEMPERATURE_NOISE
+                              && (millis() - mLastFilterUpdate) >= config::MQTT_FILTER_UPDATE_MS;
+
     const auto notify = ulTaskNotifyTake(pdTRUE, mqttCycle);
 
     if ((notify & 1 << 8) != 0 || fullUpdate)
@@ -399,6 +405,23 @@ void MQTTTask::loop()
             }
             memcpy(mLastProcessedMainMessage, mTransferBuffer, length);
         }
+    }
+    else if (filterUpdate && mLastProcessedMainMessage != nullptr)
+    {
+        // main message did not change, but the filters still have to converge to the actual temperatures
+        ProtocolVersion  version      = PROTOCOL_UNKNOWN;
+        ProtocolChecksum checksumType = CHECKSUM_TYPE_UNKNOWN;
+        if (MainStateProxy::getInstance().copyFrame(MAIN_MESSAGE_IDENTIFIER, mTransferBuffer, version, checksumType))
+        {
+            updateMainTemperatures(
+                    createMainMessageFromBuffer(version, mTransferBuffer, mLastProcessedMainMessage),
+                    false);
+        }
+    }
+
+    if (filterUpdate)
+    {
+        mLastFilterUpdate = millis();
     }
 
     if ((notify & 1 << 6) != 0 || fullUpdate)
@@ -663,13 +686,8 @@ void MQTTTask::updateStats()
     }
 }
 
-void MQTTTask::updateMainStatus(bool fullUpdate, ProtocolVersion& version)
+void MQTTTask::updateMainTemperatures(const std::unique_ptr<IMainMessage>& message, const bool fullUpdate)
 {
-    std::unique_ptr<IMainMessage> message = createMainMessageFromBuffer(
-            version,
-            mTransferBuffer,
-            fullUpdate ? nullptr : mLastProcessedMainMessage);
-
     publishFiltered(
             message,
             MAIN_ATTR_FLOAT::WATER_TEMPERATURE,
@@ -725,6 +743,16 @@ void MQTTTask::updateMainStatus(bool fullUpdate, ProtocolVersion& version)
             mHotWaterTempUpperFiltered,
             MAIN_HOT_WATER_TEMP_UPPER,
             fullUpdate);
+}
+
+void MQTTTask::updateMainStatus(bool fullUpdate, ProtocolVersion& version)
+{
+    std::unique_ptr<IMainMessage> message = createMainMessageFromBuffer(
+            version,
+            mTransferBuffer,
+            fullUpdate ? nullptr : mLastProcessedMainMessage);
+
+    updateMainTemperatures(message, fullUpdate);
 
     if (message->hasAttr(MAIN_ATTR_FLOAT::FAN_SPEED_PWM))
     {
@@ -1769,7 +1797,17 @@ void MQTTTask::publishFiltered(
     {
         const float rawValue              = message->getAttr(attribute);
         const auto  previousFilteredValue = mFilteredValue;
-        mFilteredValue                    = std::round(filter.updateEstimate(rawValue) * 10.0f) / 10.0f;
+
+        if (std::isnan(previousFilteredValue))
+        {
+            // without measurement error, the filter adopts the first value instead of slowly rising from zero
+            filter.setMeasurementError(0.0f);
+            filter.updateEstimate(rawValue);
+            filter.setMeasurementError(config::KALMAN_MEA_E);
+            filter.setEstimateError(config::KALMAN_EST_E);
+        }
+
+        mFilteredValue = std::round(filter.updateEstimate(rawValue) * 10.0f) / 10.0f;
 
         if (fullUpdate)
         {
