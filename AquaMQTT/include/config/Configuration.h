@@ -141,6 +141,12 @@ constexpr float KALMAN_EST_E = 0.1;
 constexpr float KALMAN_Q = 0.01;
 
 /**
+ * Interval in which the kalman filters are updated, even if the temperature values did not change. Otherwise the
+ * filtered values would never reach the actual temperature.
+ */
+constexpr uint16_t MQTT_FILTER_UPDATE_MS = 1000;
+
+/**
  * Maximum Water Temperature: This value is used by BOOST or PV Modes.
  * Change at your own risk, 62°C is the default value on a Windhager Aquawin Air 3 heat pump
  */
