@@ -144,34 +144,32 @@ int FrameBuffer::handleFrame()
             // legacy protocol either uses XOR or CRC16 checksum
             if (mLockedChecksum == CHECKSUM_TYPE_UNKNOWN)
             {
-                // try xor
+                // try crc16 first: its high byte matches the xor checksum by chance in 1 of 256 frames,
+                // which would lock the wrong checksum type until reboot
                 int crcVal1;
                 mBuffer.pop(crcVal1);
-                int xorChecksum = generateXorChecksum(mTransferBuffer, payloadLength);
 
-                if (crcVal1 == xorChecksum)
+                // only peek the second byte, it belongs to the next frame if the checksum is xor
+                const uint16_t desiredCRC = crcVal1 << 8 | mBuffer[0];
+                const uint16_t actualCRC  = mCRC.ccitt(mTransferBuffer, payloadLength);
+
+                if (desiredCRC == actualCRC)
+                {
+                    int crcVal2;
+                    mBuffer.pop(crcVal2);
+                    mLockedChecksum = CHECKSUM_TYPE_CRC16;
+                    crcResult       = true;
+                }
+                else if (crcVal1 == generateXorChecksum(mTransferBuffer, payloadLength))
                 {
                     mLockedChecksum = CHECKSUM_TYPE_XOR;
                     crcResult       = true;
                 }
                 else
                 {
-                    // try crc16
                     int crcVal2;
                     mBuffer.pop(crcVal2);
-
-                    uint16_t desiredCRC = crcVal1 << 8 | crcVal2;
-                    uint16_t actualCRC  = mCRC.ccitt(mTransferBuffer, payloadLength);
-
-                    if (desiredCRC == actualCRC)
-                    {
-                        mLockedChecksum = CHECKSUM_TYPE_CRC16;
-                        crcResult       = true;
-                    }
-                    else
-                    {
-                        crcResult = false;
-                    }
+                    crcResult = false;
                 }
             }
             else if (mLockedChecksum == CHECKSUM_TYPE_XOR)
