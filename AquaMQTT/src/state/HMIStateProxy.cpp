@@ -75,8 +75,9 @@ void HMIStateProxy::applyHMIOverrides(uint8_t* buffer, const message::ProtocolVe
             message->setAttr(message::HMI_ATTR_U8::OPERATION_MODE, message::HMIOperationMode::OM_ECO_INACTIVE);
             message->setAttr(message::HMI_ATTR_FLOAT::WATER_TARGET_TEMPERATURE, config::MAX_WATER_TEMPERATURE);
             // just use heat element
-            message->setAttr(message::HMI_ATTR_BOOL::EMERGENCY_MODE_ENABLED, true);
+            // allow the heat element first, emergency mode is rejected while it is disabled
             message->setAttr(message::HMI_ATTR_BOOL::HEATING_ELEMENT_ALLOWED, true);
+            message->setAttr(message::HMI_ATTR_BOOL::EMERGENCY_MODE_ENABLED, true);
             break;
         case AM_MODE_PV_FULL:
             message->setAttr(message::HMI_ATTR_U8::STATE_INSTALLATION_MODE, message::HMIInstallation::INST_HP_ONLY);
